@@ -1,0 +1,62 @@
+@import 'tailwindcss';
+@font-face { font-family: 'Alexandria Variable'; font-weight: 100 900; font-display: swap; src: url('../node_modules/@fontsource-variable/alexandria/files/alexandria-latin-wght-normal.woff2') format('woff2-variations'); }
+@font-face { font-family: 'Alexandria Variable'; font-weight: 100 900; font-display: swap; src: url('../node_modules/@fontsource-variable/alexandria/files/alexandria-arabic-wght-normal.woff2') format('woff2-variations'); unicode-range: U+0600-06FF, U+0750-077F, U+200C-200E, U+FB50-FDFF, U+FE70-FEFC; }
+@theme {
+  --font-sans: 'Alexandria Variable', 'Segoe UI', system-ui, sans-serif;
+  /* The front of a computer from the 1970s: painted steel, orange lamps, pink paper tape */
+  --color-petrol: #0e4247; --color-deep: #09292d; --color-teal: #2b6a70; --color-orange: #ff7a2f; --color-ember: #b8480b; --color-tape: #f2c4c0; --color-steel: #7d979b;
+  --color-mist: #e9efef; --color-card: #ffffff; --color-ink: #10262a; --color-mute: #4d676c; --color-line: #cfdbdc; --color-wash: #e6eeee; --color-warm: #ffe3d0;
+  --color-ok: #17704a; --color-bad: #b3261e;
+}
+/* In the base layer, so that classes on an element win over these rules. */
+@layer base {
+html, body, #root { height: 100%; overscroll-behavior: none; }
+body { margin: 0; background: var(--color-mist); color: var(--color-ink); font-family: var(--font-sans); font-size: 15px; -webkit-tap-highlight-color: transparent; }
+h1, h2, h3 { text-wrap: balance; font-weight: 550; }
+button { cursor: pointer; } button:disabled { cursor: not-allowed; opacity: 0.4; }
+:focus-visible { outline: 2.5px solid var(--color-teal); outline-offset: 2px; }
+.on-dark :focus-visible { outline-color: var(--color-orange); }
+/* Headings and dialogs only receive focus from code, so they need no ring. */
+[tabindex='-1']:focus-visible { outline: none; }
+* { scrollbar-width: thin; scrollbar-color: #9fb4b7 transparent; }
+input[type='range'] { accent-color: var(--color-petrol); }
+}
+@layer components {
+  .btn { @apply inline-flex min-h-10 items-center justify-center gap-2 rounded-md border-2 border-petrol/25 bg-card px-4 py-1.5 text-[15px] font-medium text-ink transition-colors hover:border-petrol; }
+  .btn-main { @apply inline-flex min-h-10 items-center justify-center gap-2 rounded-md bg-petrol px-4 py-1.5 text-[15px] font-medium text-white transition-colors hover:bg-deep; }
+  .on-dark .btn-main { @apply bg-orange text-ink hover:bg-[#ff9558]; }
+  .btn-small { @apply inline-flex min-h-8 shrink-0 items-center justify-center gap-1.5 rounded-md border border-petrol/30 bg-card px-2.5 text-sm leading-tight font-medium text-ink transition-colors hover:border-petrol; }
+  .btn-dark { @apply inline-flex min-h-10 items-center justify-center gap-2 rounded-md border border-white/40 px-4 py-1 text-[15px] font-medium text-white transition-colors hover:border-white; }
+  .icon-btn { @apply grid size-10 shrink-0 place-items-center rounded-md transition-colors hover:bg-wash; }
+  .on-dark .icon-btn { @apply text-white hover:bg-white/15; }
+  .bar-btn { @apply grid size-11 shrink-0 place-items-center rounded-md text-ink transition-colors hover:bg-wash aria-pressed:bg-petrol aria-pressed:text-white; }
+  .chip { @apply inline-flex min-h-9 items-center justify-center gap-1.5 rounded-md border border-line bg-card px-3 text-sm leading-tight font-medium transition-colors hover:border-petrol aria-pressed:border-petrol aria-pressed:bg-petrol aria-pressed:text-white; }
+  .slot { @apply inline-block min-h-9 max-w-full rounded-md border border-line bg-white px-2 text-sm font-medium text-ink; }
+  select.slot { text-overflow: ellipsis; appearance: none; padding-inline-end: 26px; background: #fff url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' fill='none' stroke='%232b6a70' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M2 4l4 4 4-4'/%3E%3C/svg%3E") no-repeat right 8px center / 11px; }
+  [dir='rtl'] select.slot { background-position: left 8px center; }
+}
+/* A big rocker key. Its upper half stands out, and a press tips it over. */
+.rocker { position: relative; display: block; border-radius: 4px 4px 7px 7px; background: #04191c; padding: 3px 3px 5px; box-shadow: 0 1px 0 rgb(255 255 255 / 0.16); }
+.rocker::before { content: ''; display: block; height: 100%; border-radius: 3px 3px 6px 6px; background: linear-gradient(rgb(255 255 255 / 0.34), rgb(255 255 255 / 0) 14% 46%, rgb(0 0 0 / 0.13) 50%, rgb(0 0 0 / 0.02) 92%, rgb(0 0 0 / 0.3)), var(--key); transition: filter 0.12s; }
+.key:hover .rocker::before { filter: brightness(1.1); }
+.key:active .rocker::before { background: linear-gradient(rgb(0 0 0 / 0.32), rgb(0 0 0 / 0.1) 12% 46%, rgb(255 255 255 / 0.2) 50%, rgb(255 255 255 / 0) 95%), var(--key); }
+/* A round signal lamp */
+.bulb { display: block; border-radius: 50%; background: radial-gradient(circle at 38% 32%, #6d4a3d, #38241f 70%); box-shadow: 0 0 0 2px #04191c, 0 1px 0 2px rgb(255 255 255 / 0.18); }
+.bulb[data-lit='1'] { background: radial-gradient(circle at 42% 38%, #ffe1c4, #ff8b45 38%, #f2661a 78%); box-shadow: 0 0 0 2px #04191c, 0 0 14px 3px rgb(255 122 47 / 0.65); }
+.light .bulb { box-shadow: 0 0 0 1.5px #7d979b; } .light .bulb[data-lit='1'] { box-shadow: 0 0 0 1.5px #b8480b, 0 0 8px 1px rgb(255 122 47 / 0.5); }
+/* Paper tape: holes are dark, or orange with a lamp behind them. */
+.hole { display: block; border-radius: 50%; background: var(--color-deep); box-shadow: inset 0 1.5px 2px rgb(0 0 0 / 0.6); }
+.hole[data-lit='1'] { background: radial-gradient(circle, #ffb27a, #ff7a2f 70%); box-shadow: 0 0 9px 1px rgb(255 122 47 / 0.75); }
+.zig { height: 9px; background: conic-gradient(from 135deg at 50% 0, var(--color-tape) 90deg, transparent 0) 0 0 / 14px 9px; }
+.tag { display: inline-block; white-space: nowrap; border-radius: 5px; background: rgb(255 255 255 / 0.97); color: var(--color-ink); padding: 0 8px; font: 500 13px/1.75 var(--font-sans); box-shadow: 0 1px 4px rgb(9 41 45 / 0.45); }
+.tag-small { padding: 0 6px; font-size: 12px; }
+.tag-at { position: absolute; left: 0; top: 0; will-change: transform; }
+.tag[data-want='true'] { background: var(--color-orange); }
+.tag[data-on='true'] { background: var(--color-petrol); color: #fff; }
+.num { position: absolute; left: 0; top: 0; min-width: 20px; border-radius: 4px; background: var(--color-deep); color: #ffd9bf; text-align: center; padding: 0 4px; font: 600 12px/18px var(--font-sans); font-variant-numeric: tabular-nums; will-change: transform; }
+@media (max-width: 859px) { .num { min-width: 15px; padding: 0 3px; font-size: 10px; line-height: 14px; } }
+@keyframes rise { from { opacity: 0; transform: translateY(8px); } }
+.rise { animation: rise 0.22s ease-out; }
+@media (prefers-reduced-motion: reduce) { *, ::before, ::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; } }
+.game { display: grid; height: 100dvh; grid-template: auto minmax(0, 1fr) minmax(0, 38dvh) / minmax(0, 1fr); grid-template-areas: 'top' 'view' 'panel'; }
+@media (min-width: 860px) { .game { grid-template: auto minmax(0, 1fr) / minmax(0, 1fr) 380px; grid-template-areas: 'top top' 'view panel'; } }
