@@ -1,7 +1,7 @@
-import type { Action, Board, Deed, Kind } from './types';
-import { evenInputs, partOf, SPEC, split, wireTo } from './parts';
+import type { Action, Board, Deed, Gate2, Kind } from './types';
+import { evenInputs, isGate, isGate2, partOf, SPEC, split, wireTo } from './parts';
 import { apply } from './board';
-import { Sim } from './sim';
+import { gate, Sim } from './sim';
 
 /** Sets inputs, lets the clock tick and says what parts must then show. A part is named by its id. */
 export interface Row { set?: Record<string, number>; tick?: number; see?: Record<string, number> }
@@ -50,17 +50,20 @@ function linked(b: Board, names: Names, link: string): boolean {
   const [from, to] = ends(link).map((r) => rename(names, r)), part = partOf(b, split(to)[0]); if (!part) return false;
   return evenInputs(part.kind) ? SPEC[part.kind].in.some((p) => wireTo(b, `${part.id}.${p.n}`)?.from === from) : wireTo(b, to)?.from === from;
 }
+/** The same, but a planned part without a partner has no cables at all. */
+const joined = (b: Board, plan: Plan, names: Names, link: string) => ends(link).every((r) => { const id = split(r)[0]; return !(id in plan) || id in names; }) && linked(b, names, link);
 /**
  * The player may place gates in any order and use any of them for any job. This gives each planned part the part on the
- * board that has most of its cables. Planned parts without a partner are left out.
+ * board that has most of its cables. Planned parts without a partner are left out. With `loose` any gate with two inputs
+ * may stand in for any other, which finds the wrong gate in the right place.
  */
-export function match(b: Board, plan: Plan, ids: string[], net: string[]): Names {
+export function match(b: Board, plan: Plan, ids: string[], net: string[], loose = false): Names {
   let best: Names = {}, top = -1; const free = b.parts.filter((p) => !p.fixed);
   const walk = (i: number, names: Names, used: Set<string>) => {
-    if (i === ids.length) { const n = Object.keys(names).length + net.filter((l) => linked(b, names, l)).length * 2 + ids.filter((id) => names[id] === id).length * 0.1; if (n > top) { top = n; best = { ...names }; } return; }
-    const id = ids[i], same = free.filter((p) => p.kind === plan[id][0] && !used.has(p.id));
+    if (i === ids.length) { const n = Object.keys(names).length + net.filter((l) => (loose ? joined(b, plan, names, l) : linked(b, names, l))).length * 2 + ids.filter((id) => names[id] === id).length * 0.1 + (loose ? ids.filter((id) => partOf(b, names[id] ?? '')?.kind === plan[id][0]).length * 0.5 : 0); if (n > top) { top = n; best = { ...names }; } return; }
+    const id = ids[i], same = free.filter((p) => (p.kind === plan[id][0] || (loose && isGate2(p.kind) && isGate2(plan[id][0]))) && !used.has(p.id));
     for (const p of same) { used.add(p.id); walk(i + 1, { ...names, [id]: p.id }, used); used.delete(p.id); }
-    if (same.length < ids.slice(i).filter((x) => plan[x][0] === plan[id][0]).length) walk(i + 1, names, used);
+    if (loose || same.length < ids.slice(i).filter((x) => plan[x][0] === plan[id][0]).length) walk(i + 1, names, used);
   };
   walk(0, {}, new Set()); return best;
 }
@@ -103,3 +106,37 @@ export function strays(b: Board, start: Board, m: Course, i: number): Action[] {
 /** Builds a mission up to its end, for tests. */
 export function finish(start: Board, m: Course): Board { let b = start; m.steps.forEach((g, i) => { if (g.g === 'see') return; for (const a of solve(b, m, i)) b = apply(b, a).board; }); return b; }
 export const holds = (s: Sim, g: Goal, pushed: ReadonlySet<string>) => g.g === 'see' && !s.swing && (!g.push || pushed.has(g.push)) && Object.entries(g.want).every(([id, v]) => s.shows(id) === v);
+
+/* ---------- help in words ---------- */
+/** The next single move, for a hint that does not make it. */
+export type Clue = { c: 'add'; kind: Kind } | { c: 'wire'; from: string; to: string } | { c: 'cut'; to: string } | { c: 'set'; id: string; v: number } | { c: 'push'; id: string } | { c: 'run' } | { c: 'line'; at: number; code: number };
+/** The first line in which a program differs from the wanted one, or -1. */
+export const offLine = (code: number[], want: number[]) => want.findIndex((c, i) => c !== (code[i] ?? 0));
+export function clue(b: Board, start: Board, m: Course, i: number): Clue | null {
+  const g = m.steps[i]; if (!g) return null;
+  if (g.g === 'code') { const at = offLine(b.parts.find((p) => p.kind === 'prog')?.code ?? [], g.code); return at < 0 ? null : { c: 'line', at, code: g.code[at] }; }
+  if (g.g === 'build') { const a = solve(b, m, i)[0]; return a?.t === 'add' ? { c: 'add', kind: a.kind } : a?.t === 'wire' ? { c: 'wire', from: a.a, to: a.b } : null; }
+  const loose = strays(b, start, m, i)[0]; if (loose?.t === 'cut') return { c: 'cut', to: loose.to };
+  const d = g.do.find((x) => x.d !== 'set' || (partOf(b, x.id)?.v ?? 0) !== x.v); return !d ? null : d.d === 'set' ? { c: 'set', id: d.id, v: d.v } : d.d === 'push' ? { c: 'push', id: d.id } : { c: 'run' };
+}
+
+/** Why the circuit cannot work like this, and what would help. */
+export type Advice = { a: 'gate'; id: string; want: Gate2; in: [number, number]; gives: number; needs: number } | { a: 'open'; id: string; pin: string; v: number };
+const CASES: [number, number][] = [[1, 1], [1, 0], [0, 1], [0, 0]];
+/** A gate whose answer is used although one of its inputs has no cable. */
+export function openInput(b: Board): Advice | null {
+  for (const p of b.parts) if (isGate(p.kind) && b.wires.some((w) => split(w.from)[0] === p.id)) { const pin = SPEC[p.kind].in.find((x) => !wireTo(b, `${p.id}.${x.n}`)); if (pin) return { a: 'open', id: p.id, pin: pin.n, v: new Sim(b).read(p, pin.n) }; }
+  return null;
+}
+/** A gate that has all the cables of a planned one, but is of another kind. The two are compared case by case. */
+export function wrongGate(b: Board, m: Course, i: number): Advice | null {
+  if (m.check && !missing(b, m.check)) return null;
+  const now = sofar(m.steps, i), names = match(b, m.plan, Object.keys(m.plan), sofar(m.steps, m.steps.length).net, true);
+  for (const id of now.parts) {
+    const p = partOf(b, names[id] ?? ''), want = m.plan[id][0]; if (!p || p.kind === want || !isGate2(p.kind) || !isGate2(want)) continue;
+    const own = now.net.filter((l) => ends(l).some((r) => split(r)[0] === id)), have = p.kind; if (!own.every((l) => joined(b, m.plan, names, l))) continue;
+    const row = CASES.find(([x, y]) => gate(have, x, y) !== gate(want, x, y))!; return { a: 'gate', id: p.id, want, in: row, gives: gate(have, ...row), needs: gate(want, ...row) };
+  }
+  return null;
+}
+export const advise = (b: Board, m: Course | undefined, i: number): Advice | null => (m ? wrongGate(b, m, i) : null) ?? openInput(b);

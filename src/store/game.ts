@@ -3,33 +3,40 @@ import type { Action, Board, Deed, Kind, Params } from '../engine/types';
 import { hasClock, isInput, KINDS, partOf, pinOf, split, wireTo } from '../engine/parts';
 import { apply, freeSpot } from '../engine/board';
 import { Sim } from '../engine/sim';
-import { advance, holds, LINGER, match, missing, sofar, solve, strays, type Goal, type Miss } from '../engine/goals';
+import { advance, clue, holds, LINGER, match, missing, offLine, sofar, solve, strays, type Goal, type Miss } from '../engine/goals';
 import { BRIEFS, EXAMPLES, FAULTS, MISSIONS, type Mission } from '../engine/content';
 import { examScore, stars, type Score } from '../engine/score';
+import { guided, LOOK, nextIn, offers, QUESTIONS, topicAt, type Play, type Rules, type Seen, type Tier, type Topic } from '../engine/tiers';
+import { isTier, upgradeSave, type Saved as File } from './save';
 import type { Lang } from '../i18n';
 import { sfx } from '../audio/audio';
 
 export type Mode = 'mission' | 'fault' | 'exam' | 'lab';
-export type Screen = 'home' | 'list' | 'game' | 'academy';
+export type Screen = 'home' | 'list' | 'game' | 'academy' | 'tiers' | 'look';
 export type Tab = 'parts' | 'table' | 'program';
 export type Speed = 'stop' | 'play' | 'fast';
-/** `failed` holds what each check of a repair found, or null where it passed. */
-export interface Session { mode: Mode; ref: string; board: Board; step: number; mistakes: number; hints: number; seconds: number; status: 'play' | 'done'; failed?: (Miss | null)[]; stars?: number; score?: Score }
+/** `failed` holds what each check of a repair found, or null where it passed. `clue`: the hint for the next move is shown. `tried`: answers to the question at the end. */
+export interface Session extends Rules { clue: boolean; tried: string[]; mode: Mode; ref: string; board: Board; step: number; mistakes: number; hints: number; seconds: number; status: 'play' | 'done'; failed?: (Miss | null)[]; stars?: number; score?: Score }
 export interface Note { id: number; ok: boolean; code: string; p: Params }
-interface Saved { lang: Lang; sound: boolean; best: Record<string, number>; lab: Board | null }
+interface Saved extends File { lang: Lang }
 const KEY = 'logic-lab';
-const load = (): Partial<Saved> => { try { return JSON.parse(localStorage.getItem(KEY) ?? '{}') as Partial<Saved>; } catch { return {}; } };
-const old = load();
+const load = (): unknown => { try { return JSON.parse(localStorage.getItem(KEY) ?? '{}'); } catch { return {}; } };
+const old = upgradeSave(load());
+/** "?tier=3" at the end of the address opens the ladder at that tier, for a group that begins in the middle. */
+const asked = new URLSearchParams(globalThis.location?.search ?? '').get('tier'), linked = asked ? Number(asked) : null;
 const firstLang = (): Lang => (navigator.languages?.some((l) => l.startsWith('ar')) ? 'ar' : 'en');
 
 interface Game extends Saved {
   screen: Screen; list: Mode; s: Session | null; past: Board[];
   /** Id of a part, or the input of a cable written as "part.pin". */ sel: string | null;
   /** The socket from which a cable is being pulled. */ pull: string | null; tab: Tab;
-  speed: Speed; slow: boolean; nums: boolean; view: number; zoom: number; note: Note | null; hintsShown: number; ready: boolean;
+  speed: Speed; slow: boolean; nums: boolean; view: number; zoom: number; note: Note | null; hintsShown: number; ready: boolean; /** The explanation that is open. */ topic: Topic | null;
   set: (p: Partial<Game>) => void;
   go: (screen: Screen, list?: Mode) => void;
-  start: (mode: Mode, ref?: string) => void;
+  start: (mode: Mode, ref?: string, tier?: Tier | null) => void;
+  /** Answers the question after a mission. */ answer: (option: string) => void;
+  /** Tier 0: what a tool of the academy shows now. */ look0: (x: Seen) => void;
+  /** Shows the parts and tools that the tier hides. */ showAll: () => void;
   act: (...a: Action[]) => boolean;
   /** Changes that are no building work: a switch, a dial or a line of the program. */ edit: (a: Action) => void;
   undo: () => void;
@@ -52,7 +59,11 @@ const quiet = () => { const { sim, since, step } = live; return !sim || since >=
 export const missionOf = (s: Session | null): Mission | undefined => (s?.mode === 'mission' ? MISSIONS.find((m) => m.id === s.ref) : undefined);
 export const goalOf = (s: Session | null): Goal | undefined => (s?.status === 'play' ? missionOf(s)?.steps[s.step] : undefined);
 const listOf = (m: Mode) => (m === 'mission' ? MISSIONS : m === 'fault' ? FAULTS : BRIEFS).map((x) => x.id);
-export const nextRef = (s: Session) => { const l = listOf(s.mode); return l[l.indexOf(s.ref) + 1]; };
+export const calm = (s: Session) => guided(s.tier);
+/** The next job: in the same tier, or in the same list. */
+export const nextOf = (s: Session): Play | undefined => { if (s.tier !== null) return nextIn(s.tier, s); const l = listOf(s.mode), ref = l[l.indexOf(s.ref) + 1]; return ref ? { mode: s.mode, ref } : undefined; };
+/** Whether the question after a mission still waits for its answer. */
+export const asks = (s: Session) => calm(s) && s.mode === 'mission' && !s.tried.includes(QUESTIONS[s.ref].right);
 export const checksOf = (s: Session) => (s.mode === 'fault' ? FAULTS.find((f) => f.id === s.ref)!.checks : s.mode === 'exam' ? BRIEFS.find((b) => b.id === s.ref)!.checks : []);
 /** What the present step still needs: kinds of parts from the box, and the two ends of the next cable. */
 const needs = new WeakMap<Board, { step: number; kinds: Kind[]; ends: string[] }>();
@@ -61,8 +72,9 @@ export function wanted(s: Session | null): { kinds: Kind[]; ends: string[] } {
   const todo = solve(s.board, missionOf(s)!, s.step), wire = todo.find((a) => a.t === 'wire' && pinOf(s.board, a.a) && pinOf(s.board, a.b));
   const r = { step: s.step, kinds: todo.flatMap((a) => (a.t === 'add' ? [a.kind] : [])), ends: wire?.t === 'wire' ? [wire.a, wire.b] : [] }; needs.set(s.board, r); return r;
 }
-/** Kinds in the parts box. Missions have their own small box, the rest of the game offers everything but a second program. */
-export const kitOf = (s: Session): Kind[] => missionOf(s)?.kit ?? KINDS.filter((k) => k !== 'prog' || !s.board.parts.some((p) => p.kind === 'prog'));
+/** Kinds in the parts box. Missions have their own small box, the rest of the game offers everything but a second program. A tier leaves out what comes later. */
+export const kitOf = (s: Session): Kind[] => (missionOf(s)?.kit ?? KINDS.filter((k) => k !== 'prog' || !s.board.parts.some((p) => p.kind === 'prog'))).filter((k) => offers(s, k));
+export const clueOf = (s: Session) => { const m = missionOf(s); return m && s.clue && s.status === 'play' ? clue(s.board, m.start(), m, s.step) : null; };
 export const ticking = (b: Board) => b.parts.some((p) => p.kind === 'clock');
 export const hasProgram = (b: Board) => b.parts.find((p) => p.kind === 'prog');
 
@@ -73,10 +85,13 @@ export const usePulse = create<number>(() => 0);
 let drawn: { sim: Sim | null; change: number } = { sim: null, change: 0 };
 
 export const useGame = create<Game>((set, get) => {
-  const save = () => { const { lang, sound, best, lab } = get(); try { localStorage.setItem(KEY, JSON.stringify({ lang, sound, best, lab })); } catch { /* private mode: play without saving */ } };
+  const save = () => { const { lang, sound, best, lab, tier, look, topics } = get(); try { localStorage.setItem(KEY, JSON.stringify({ lang, sound, best, lab, tier, look, topics })); } catch { /* private mode: play without saving */ } };
   const record = (key: string, n: number) => set((g) => ({ best: { ...g.best, [key]: Math.max(g.best[key] ?? 0, n) } }));
   const tell = (ok: boolean, code: string, p: Params = {}) => set({ note: { id: ++ids, ok, code, p } });
-  const rate = (s: Session, par: number) => stars({ mistakes: s.mistakes, hints: s.hints, seconds: s.seconds, par });
+  /** In the guided tiers only "Show me" and hints cost a star. */
+  const rate = (s: Session, par: number) => stars({ mistakes: s.mistakes, hints: s.hints, seconds: calm(s) ? 0 : s.seconds, par });
+  /** An explanation opens by itself the first time it is needed. */
+  const meet = () => { const { s, topics } = get(), t = s && calm(s) && s.status === 'play' ? topicAt(s as Play, s.step) : undefined; if (t && !topics.includes(t)) { set({ topic: t, topics: [...topics, t] }); save(); } };
   const wake = (b: Board) => { live.sim = new Sim(b); live.sim.when.clear(); live.sim.rounds = 0; live.change = live.sim.change; live.since = 9; seenFor = sinceTick = sinceTask = 0; told = 0; queue = []; letGo = null; pushed.clear(); };
   /** Opens the part of the panel that the current step needs. */
   const aim = () => { const g = goalOf(get().s); if (g) set({ tab: g.g === 'code' ? 'program' : 'parts', sel: null }); };
@@ -90,35 +105,35 @@ export const useGame = create<Game>((set, get) => {
     }
     if (s.mode === 'lab') set({ lab: s.board });
     set({ s }); save();
-    if (s.status === 'play' && s.step !== before) { seenFor = 0; pushed.clear(); if (before === undefined || s.step > before) sfx('step'); aim(); }
+    if (s.status === 'play' && s.step !== before) { seenFor = 0; pushed.clear(); if (before === undefined || s.step > before) sfx('step'); aim(); meet(); }
   };
   /** After a change by hand, a circuit that cannot come to rest is worth a word. */
   const restless = () => { const n = live.sim; if (n?.swing && !told) { told = 1; tell(false, 'swing'); } else if (!n?.swing) told = 0; };
   return {
-    lang: old.lang ?? firstLang(), sound: old.sound ?? true, best: old.best ?? {}, lab: old.lab ?? null,
-    screen: 'home', list: 'mission', s: null, past: [], sel: null, pull: null, tab: 'parts', speed: 'play', slow: false, nums: true, view: 0, zoom: 0, note: null, hintsShown: 0, ready: false,
+    ...old, lang: old.lang ?? firstLang(), ...(isTier(linked) ? { tier: linked } : {}), topic: null,
+    screen: isTier(linked) ? 'tiers' : 'home', list: 'mission', s: null, past: [], sel: null, pull: null, tab: 'parts', speed: 'play', slow: false, nums: true, view: 0, zoom: 0, note: null, hintsShown: 0, ready: false,
     set: (p) => { set(p); save(); },
-    go: (screen, list) => { live.sim = null; set({ screen, ...(list ? { list } : {}), s: null, sel: null, pull: null, note: null, slow: false, ready: false }); },
-    start: (mode, ref = '') => {
+    go: (screen, list) => { live.sim = null; set({ screen, ...(list ? { list } : {}), s: null, sel: null, pull: null, note: null, slow: false, ready: false, topic: null }); },
+    start: (mode, ref = '', tier = null) => {
       const board = mode === 'mission' ? MISSIONS.find((x) => x.id === ref)!.start() : mode === 'fault' ? FAULTS.find((x) => x.id === ref)!.make() : mode === 'exam' ? BRIEFS.find((x) => x.id === ref)!.make() : get().lab ?? EXAMPLES.computer();
       wake(board);
-      set({ screen: 'game', ready: get().screen === 'game' && get().ready, s: { mode, ref, board, step: 0, mistakes: 0, hints: 0, seconds: 0, status: 'play' }, past: [], sel: null, pull: null, tab: 'parts', speed: mode === 'fault' || mode === 'lab' ? 'play' : 'stop', slow: ref === 'four' || ref === 'carry', note: null, hintsShown: 0, view: get().view + 1 }); aim();
+      set({ screen: 'game', ready: get().screen === 'game' && get().ready, s: { mode, ref, tier, strict: guided(tier), clue: false, tried: [], board, step: 0, mistakes: 0, hints: 0, seconds: 0, status: 'play' }, ...(tier !== null ? { tier } : {}), topic: null, past: [], sel: null, pull: null, tab: 'parts', speed: mode === 'fault' || mode === 'lab' ? 'play' : 'stop', slow: ref === 'four' || ref === 'carry', note: null, hintsShown: 0, view: get().view + 1 }); aim(); meet();
     },
     act: (...list) => {
       const { s } = get(); if (!s || s.status !== 'play' || !list.length) return false; let board = s.board, last = { code: '', p: {} as Params };
       for (const a of list) {
         const r = apply(board, a);
-        if (!r.ok) { set({ s: { ...s, mistakes: s.mistakes + 1 }, pull: null }); tell(false, r.code, r.p); sfx('error'); return false; }
+        if (!r.ok) { set({ s: calm(s) ? s : { ...s, mistakes: s.mistakes + 1 }, pull: null }); tell(false, r.code, r.p); sfx('error'); return false; }
         board = r.board; last = r;
       }
       const a = list[list.length - 1], { sel, past } = get(), still = (id: string | null) => id && (id.includes('.') ? wireTo(board, id) : partOf(board, id)) ? id : null;
       sfx(SOUND[a.t]); if (a.t !== 'wire' && a.t !== 'move') tell(true, last.code, last.p); else set({ note: null });
-      set({ past: [...past.slice(-60), s.board], pull: null, sel: a.t === 'add' ? String(last.p.id) : still(sel) }); commit({ ...get().s!, board, failed: undefined }); restless(); return true;
+      set({ past: [...past.slice(-60), s.board], pull: null, sel: a.t === 'add' ? String(last.p.id) : still(sel) }); commit({ ...get().s!, board, clue: false, failed: undefined }); restless(); return true;
     },
     edit: (a) => {
       const { s } = get(); if (!s || s.status !== 'play') return; const r = apply(s.board, a); if (!r.ok) return; sfx(SOUND[a.t]); queue = [];
       if (a.t === 'code') { const now = performance.now(); if (now - lastEdit > 700) set((g) => ({ past: [...g.past.slice(-60), s.board] })); lastEdit = now; }
-      commit({ ...s, board: r.board, ...(a.t === 'code' ? { failed: undefined } : {}) }); if (a.t === 'code') get().power(); else restless();
+      commit({ ...s, board: r.board, clue: false, ...(a.t === 'code' ? { failed: undefined } : {}) }); if (a.t === 'code') get().power(); else restless();
     },
     undo: () => {
       const { s, past } = get(), was = past.at(-1); if (!s || !was || s.status !== 'play') return; lastEdit = 0;
@@ -160,14 +175,18 @@ export const useGame = create<Game>((set, get) => {
     },
     showMe: () => {
       const { s, act } = get(), m = missionOf(s), goal = goalOf(s); if (!s || !m || !goal || queue.length || letGo) return;
-      set({ s: { ...s, hints: s.hints + 1 }, pull: null, note: null });
+      // In the guided tiers the first press only says what to do, and the second one makes a single move.
+      const next = calm(s) ? clue(s.board, m.start(), m, s.step) : null; if (next && !s.clue) { set({ s: { ...s, clue: true }, note: null }); return; }
+      if (next?.c === 'run' && get().speed !== 'stop') return; // The clock is on its way, so there is nothing to do but watch.
+      set({ s: { ...s, hints: s.hints + 1, clue: false }, pull: null, note: null });
       if (goal.g === 'see') {
         const wrong = strays(s.board, m.start(), m, s.step); if (wrong.length) act(...wrong);
         if (goal.push && live.sim && holds(live.sim, { ...goal, push: undefined }, pushed)) sfx('step'); // The lamp is right already, but the button is part of the step.
         queue = goal.do.filter((d) => d.d !== 'set' || live.sim?.shows(d.id) !== d.v); sinceTask = 0.3; return;
       }
+      if (goal.g === 'code' && calm(s)) { const p = hasProgram(s.board), code = p?.code ?? [], at = offLine(code, goal.code); if (p && at >= 0) get().edit({ t: 'code', id: p.id, code: code.map((c, i) => (i === at ? goal.code[at] : c)) }); return; }
       const todo = solve(s.board, m, s.step); if (goal.g === 'code') { for (const a of todo) get().edit(a); return; }
-      if (!act(...todo)) tell(false, 'stuck');
+      if (!act(...(calm(s) ? todo.slice(0, 1) : todo))) tell(false, 'stuck');
     },
     hint: () => set((g) => (g.s && g.hintsShown < 2 ? { hintsShown: g.hintsShown + 1, s: { ...g.s, hints: g.s.hints + 1 } } : {})),
     /** Repairs: plays every check on a fresh copy of the board. */
@@ -183,7 +202,10 @@ export const useGame = create<Game>((set, get) => {
       record(`exam:${s.ref}`, score.total); set({ s: { ...s, status: 'done', score }, note: null, pull: null }); save(); sfx(score.total >= 60 ? 'win' : 'lost');
     },
     tick: () => set((g) => (g.s?.status === 'play' && g.ready ? { s: { ...g.s, seconds: g.s.seconds + 1 } } : {})),
-    reset: () => { set({ best: {}, lab: null }); save(); },
+    answer: (option) => { const { s } = get(); if (!s || s.status !== 'done' || !asks(s) || s.tried.includes(option)) return; sfx(option === QUESTIONS[s.ref].right ? 'step' : 'error'); set({ s: { ...s, tried: [...s.tried, option] } }); },
+    look0: (x) => { const { look } = get(), next = LOOK.find((l) => l.tool === x.tool && !look.includes(l.id)); if (!next?.ok(x)) return; const all = [...look, next.id]; set({ look: all }); save(); sfx(all.length === LOOK.length ? 'win' : 'step'); },
+    showAll: () => set((g) => (g.s ? { s: { ...g.s, strict: false } } : {})),
+    reset: () => { set({ best: {}, lab: null, tier: 0, look: [], topics: [] }); save(); },
   };
 });
 /** Outputs that could feed an input: same number of cores. */

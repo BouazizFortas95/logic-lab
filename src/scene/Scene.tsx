@@ -6,6 +6,7 @@ import type { Board } from '../engine/types';
 import { partOf, pinAt, pinOf, SPEC, split } from '../engine/parts';
 import { fits, freeSpot } from '../engine/board';
 import { Sim } from '../engine/sim';
+import { guided } from '../engine/tiers';
 import { live, seen, useGame, wanted } from '../store/game';
 import { dicts, partName, pinName, refName } from '../i18n';
 import { geo, M, mat, R, tex } from './kitlib';
@@ -52,11 +53,16 @@ function Picked({ board }: { board: Board }) { const sel = useGame((s) => s.sel)
 /* ---------- camera ---------- */
 const FOV = 24;
 /** Pixels above and below the board that the task card and the controls cover. The card is as tall as its text, so it is measured. */
-const covered = (tall: number): [number, number] => { const card = document.querySelector<HTMLElement>('[data-task]')?.offsetHeight ?? 0; return [Math.min(tall * 0.42, card ? card + 14 : 8), tall < 560 ? 60 : 74]; };
+const cardHeight = () => document.querySelector<HTMLElement>('[data-task]')?.offsetHeight ?? 0;
+const covered = (tall: number, most = 0.42): [number, number] => { const card = cardHeight(); return [Math.min(tall * most, card ? card + 14 : 8), tall < 560 ? 60 : 74]; };
 function Rig({ demo, board }: { demo: boolean; board: Board }) {
-  const ref = useRef<CameraControls>(null), view = useGame((s) => s.view), zoom = useGame((s) => s.zoom), size = useThree((s) => s.size), step = useGame((s) => `${s.s?.ref}${s.hintsShown}${!!s.s?.failed}`), last = useRef(zoom), shown = useRef(-1), { w, h } = board;
+  const ref = useRef<CameraControls>(null), view = useGame((s) => s.view), zoom = useGame((s) => s.zoom), size = useThree((s) => s.size), step = useGame((s) => `${s.s?.ref}${s.hintsShown}${!!s.s?.failed}${s.s?.clue}`), last = useRef(zoom), shown = useRef(-1), { w, h } = board;
+  // In the guided tiers the card grows with the reason and the advice, so the view follows it, until the player moves the view.
+  const lead = useGame((s) => guided(s.s?.tier ?? null)), [card, setCard] = useState(0), own = useRef(false), beat = useRef(0);
+  useEffect(() => { own.current = false; }, [view, step]);
+  useFrame(() => { if (demo || !lead || own.current || ++beat.current % 12) return; const now = cardHeight(); if (Math.abs(now - card) > 16) setCard(now); });
   useEffect(() => {
-    const c = ref.current; if (!c) return; const ratio = size.width / size.height, tall = size.height, [top, foot] = demo ? [0, 0] : covered(tall), glide = shown.current === view && !demo && !calm; shown.current = view;
+    const c = ref.current; if (!c) return; const ratio = size.width / size.height, tall = size.height, [top, foot] = demo ? [0, 0] : covered(tall, lead ? 0.56 : undefined), glide = shown.current === view && !demo && !calm; shown.current = view;
     /** Places the camera so that the board just fits between the task card above and the controls below. */
     const fit = (high: number, tilt: number, turn: number, room: number) => {
       const half = Math.tan((FOV * Math.PI) / 360), free = Math.max(0.35, (tall - top - foot) / tall), W = w + room, D = h + room, wide = W * Math.cos(turn) + D * Math.sin(Math.abs(turn)), deep = D * Math.cos(turn) + W * Math.sin(Math.abs(turn));
@@ -64,9 +70,9 @@ function Rig({ demo, board }: { demo: boolean; board: Board }) {
       void c.setLookAt(tx + dist * Math.cos(tilt) * Math.sin(turn), y + dist * Math.sin(tilt), tz + dist * Math.cos(tilt) * Math.cos(turn), tx, y, tz, glide);
     };
     if (demo) fit(1, ratio < 1.3 ? 0.95 : 0.72, -0.3, ratio < 1.3 ? -11 : -9); else fit(1, 1.12, 0, 1.4);
-  }, [view, size.width, size.height, demo, w, h, step]);
-  useEffect(() => { const d = zoom - last.current; last.current = zoom; if (d) void ref.current?.dolly(d * ref.current.distance * 0.22, !calm); }, [zoom]);
-  return <CameraControls ref={ref} makeDefault minDistance={8} maxDistance={170} maxPolarAngle={1.35} smoothTime={0.28} draggingSmoothTime={0.08} dollyToCursor mouseButtons={demo ? { left: 0, middle: 0, right: 0, wheel: 0 } : { left: 2, middle: 8, right: 1, wheel: 8 }} touches={demo ? { one: 0, two: 0, three: 0 } : { one: 64, two: 1024, three: 0 }} />;
+  }, [view, size.width, size.height, demo, w, h, step, lead, card]);
+  useEffect(() => { const d = zoom - last.current; last.current = zoom; if (d) own.current = true; if (d) void ref.current?.dolly(d * ref.current.distance * 0.22, !calm); }, [zoom]);
+  return <CameraControls ref={ref} onStart={() => { own.current = true; }} makeDefault minDistance={8} maxDistance={170} maxPolarAngle={1.35} smoothTime={0.28} draggingSmoothTime={0.08} dollyToCursor mouseButtons={demo ? { left: 0, middle: 0, right: 0, wheel: 0 } : { left: 2, middle: 8, right: 1, wheel: 8 }} touches={demo ? { one: 0, two: 0, three: 0 } : { one: 64, two: 1024, three: 0 }} />;
 }
 function Ready() { const n = useRef(0); useFrame(() => { if (++n.current === 3) useGame.setState({ ready: true }); }); return null; }
 /** Draws fewer points when the graphics card cannot keep up. The first pictures do not count, because everything is being loaded then, and neither do long gaps: that is a browser which holds back a covered window. */

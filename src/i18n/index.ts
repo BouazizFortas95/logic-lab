@@ -1,7 +1,7 @@
 import en, { type Dict } from './en';
 import ar from './ar';
 import type { Board, Kind, Params } from '../engine/types';
-import type { Miss } from '../engine/goals';
+import type { Advice, Clue, Miss } from '../engine/goals';
 import { hasNumber, opOf, partOf, split } from '../engine/parts';
 
 export type Lang = 'en' | 'ar';
@@ -38,4 +38,22 @@ export function missText(lang: Lang, b: Board, m: Miss): string {
   if (!m.list) return fill(T.set, { set, at: lower(lang, partName(lang, b, m.at)), got: iso(lang, m.got), want: iso(lang, m.want) });
   const i = m.nth ?? 0, list = m.list.map((v) => iso(lang, v)).join(comma), p = { list, want: iso(lang, m.want), got: iso(lang, m.got) };
   return !m.list.length ? T.nothing : m.extra ? fill(T.rest, p) : i ? fill(T.next, { ...p, prev: iso(lang, m.list[i - 1]) }) : fill(T.first, p);
+}
+/** The next move in words. */
+export function clueText(lang: Lang, b: Board, c: Clue): string {
+  const T = dicts[lang], put = (p: Params) => say(lang, T.clue[c.c], p);
+  switch (c.c) {
+    case 'add': return put({ kind: T.kind[c.kind] });
+    case 'wire': return put({ from: refName(lang, b, c.from), to: refName(lang, b, c.to) });
+    case 'cut': return put({ to: refName(lang, b, c.to) });
+    case 'set': return put({ part: partName(lang, b, c.id), v: c.v });
+    case 'push': return put({ part: partName(lang, b, c.id) });
+    case 'line': return put({ n: c.at, line: lineText(lang, c.code) });
+    case 'run': return T.clue.run;
+  }
+}
+/** Why the circuit cannot work like this, and what helps. */
+export function adviceText(lang: Lang, b: Board, a: Advice): string {
+  const T = dicts[lang], part = partName(lang, b, a.id), kind = partOf(b, a.id)!.kind;
+  return a.a === 'gate' ? say(lang, T.advice.gate, { part, a: a.in[0], b: a.in[1], gives: a.gives, needs: a.needs, want: T.kind[a.want] }) : say(lang, T.advice.open, { part, pin: pinName(lang, kind, a.pin), v: a.v });
 }

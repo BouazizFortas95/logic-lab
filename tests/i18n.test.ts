@@ -25,7 +25,7 @@ describe('translations', () => {
       for (const o of OPS) expect(lineText(l, line(o, 3)), o).not.toMatch(/undefined|[{}]/);
     }
   });
-  it('mention the same numbers in both languages', () => { for (const [k, v] of E) if (/^(mission|fault|exam|check|topics|role)/.test(k)) expect(nums(A.get(k)!), k).toEqual(nums(v)); });
+  it('mention the same numbers in both languages', () => { for (const [k, v] of E) if (/^(mission|fault|exam|check|topics|role|tiers|look|question|clue|advice)/.test(k)) expect(nums(A.get(k)!), k).toEqual(nums(v)); });
   it('ask for the numbers and the parts that the steps need', () => {
     for (const m of MISSIONS) m.steps.forEach((g, i) => { const t = en.mission[m.id].say[i], told = en.mission[m.id].say.slice(0, i + 1).join(' '); if (g.g === 'build') for (const id of g.parts) { const k = m.plan[id][0]; expect(t.toLowerCase(), `${m.id} ${i}`).toContain(k === 'full' ? 'full adder' : k === 'reg' ? 'register' : k); } if (g.g === 'see') for (const d of g.do) if (d.d === 'set' && !/both/.test(t)) expect(nums(told), `${m.id} ${i}`).toContain(String(d.v)); });
   });

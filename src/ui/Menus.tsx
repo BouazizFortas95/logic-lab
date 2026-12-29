@@ -2,6 +2,7 @@ import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { seen, useGame, type Mode } from '../store/game';
 import { BRIEFS, EXAMPLES, FAULTS, MISSIONS } from '../engine/content';
 import { sfx } from '../audio/audio';
+import { Ladder } from './Ladder';
 import { Bulb, Holes, Icon, LangSwitch, Modal, SoundSwitch, Stars, useT } from './common';
 
 const Scene = lazy(() => document.fonts.load('600 24px "Alexandria Variable"').catch(() => undefined).then(() => import('../scene/Scene')));
@@ -23,7 +24,7 @@ const Key = ({ i, name, text, note, run }: { i: number; name: string; text: stri
 </button>;
 
 export function Home() {
-  const T = useT(), { go, start, best, reset, ready } = useGame(), [ask, setAsk] = useState(false), [board] = useState(EXAMPLES.computer);
+  const T = useT(), { go, start, best, look, set, reset, ready } = useGame(), [ask, setAsk] = useState(false), [board] = useState(EXAMPLES.computer);
   const count = (m: Mode, of: number) => { const n = Object.keys(best).filter((k) => k.startsWith(m + ':')).length; return n ? `${n}/${of}` : ''; };
   return <main className="grid min-h-dvh grid-rows-[34dvh_auto] bg-petrol lg:h-dvh lg:grid-rows-[minmax(0,1fr)_auto]">
     <div className="relative min-h-0 bg-[#c5d3d3]" aria-hidden dir="ltr"><Suspense fallback={null}><div className="absolute inset-0"><Scene board={board} demo /></div></Suspense>{!ready && <span className="absolute inset-0 m-auto size-8 animate-spin rounded-full border-4 border-white/50 border-t-petrol" />}</div>
@@ -32,10 +33,11 @@ export function Home() {
         <div className="flex flex-col">
           <h1 className="text-[2.6rem] leading-[1.1] font-light tracking-tight rtl:leading-[1.35] rtl:tracking-normal">{T.ui.title}</h1>
           <p className="mt-2 text-sm leading-relaxed text-white/85">{T.ui.subtitle}</p>
-          <div className="mt-3 flex flex-wrap items-center gap-2 lg:mt-auto lg:pt-3"><LangSwitch dark /><SoundSwitch />{Object.keys(best).length > 0 && <button className="ms-auto text-sm text-white/80 underline underline-offset-4 hover:text-white" onClick={() => setAsk(true)}>{T.ui.reset}</button>}</div>
+          <div className="mt-3 flex flex-wrap items-center gap-2 lg:mt-auto lg:pt-3"><LangSwitch dark /><SoundSwitch />{Object.keys(best).length + look.length > 0 && <button className="ms-auto text-sm text-white/80 underline underline-offset-4 hover:text-white" onClick={() => setAsk(true)}>{T.ui.reset}</button>}</div>
         </div>
         <div className="grid content-start gap-5">
-          <div className="max-lg:order-2"><Strip /></div>
+          <section aria-label={T.ui.levels}><h2 className="mb-2 flex flex-wrap items-baseline gap-x-3 text-[17px] leading-tight font-medium">{T.ui.levels}<span className="text-sm font-normal text-white/80">{T.ui.levelsText}</span></h2><Ladder onPick={(t) => { sfx('key'); set({ tier: t }); go('tiers'); }} /></section>
+          <div className="max-lg:order-3"><Strip /></div>
           <nav className="grid gap-3 lg:grid-cols-5 lg:gap-5">
             <Key i={0} name={T.ui.missions} text={T.ui.missionsText} note={count('mission', MISSIONS.length)} run={() => go('list', 'mission')} />
             <Key i={1} name={T.ui.faults} text={T.ui.faultsText} note={count('fault', FAULTS.length)} run={() => go('list', 'fault')} />

@@ -25,7 +25,7 @@ input[type='range'] { accent-color: var(--color-petrol); }
   .btn { @apply inline-flex min-h-10 items-center justify-center gap-2 rounded-md border-2 border-petrol/25 bg-card px-4 py-1.5 text-[15px] font-medium text-ink transition-colors hover:border-petrol; }
   .btn-main { @apply inline-flex min-h-10 items-center justify-center gap-2 rounded-md bg-petrol px-4 py-1.5 text-[15px] font-medium text-white transition-colors hover:bg-deep; }
   .on-dark .btn-main { @apply bg-orange text-ink hover:bg-[#ff9558]; }
-  .btn-small { @apply inline-flex min-h-8 shrink-0 items-center justify-center gap-1.5 rounded-md border border-petrol/30 bg-card px-2.5 text-sm leading-tight font-medium text-ink transition-colors hover:border-petrol; }
+  .btn-small { @apply inline-flex min-h-8 max-md:min-h-10 shrink-0 items-center justify-center gap-1.5 rounded-md border border-petrol/30 bg-card px-2.5 text-sm leading-tight font-medium text-ink transition-colors hover:border-petrol; }
   .btn-dark { @apply inline-flex min-h-10 items-center justify-center gap-2 rounded-md border border-white/40 px-4 py-1 text-[15px] font-medium text-white transition-colors hover:border-white; }
   .icon-btn { @apply grid size-10 shrink-0 place-items-center rounded-md transition-colors hover:bg-wash; }
   .on-dark .icon-btn { @apply text-white hover:bg-white/15; }
